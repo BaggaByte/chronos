@@ -41,7 +41,7 @@ def _load_all_events():
             if path.name == "access.log":
                 e.host = "web-portal-01"
             events.append(e)
-    norm = UTCNormalizer(default_year=2025, host_timezones=host_tz)
+    norm = UTCNormalizer(default_year=int(gt["stages"][0]["start_utc"][:4]), host_timezones=host_tz)
     for e in events:
         norm.normalize(e)
     AttackTagger().tag(events)

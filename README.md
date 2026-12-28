@@ -8,7 +8,7 @@
 [![Vite](https://img.shields.io/badge/Vite-6.0-646CFF.svg?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0-3178C6.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![MITRE ATT&CK](https://img.shields.io/badge/MITRE%20ATT%26CK-v14-red.svg?style=for-the-badge)](https://attack.mitre.org/)
-[![Tests](https://img.shields.io/badge/Tests-24%20Passing-brightgreen.svg?style=for-the-badge)](https://github.com/BaggaByte/chronos)
+[![Tests](https://github.com/BaggaByte/chronos/actions/workflows/tests.yml/badge.svg)](https://github.com/BaggaByte/chronos/actions/workflows/tests.yml)
 
 <p align="center">
   <b>Reconstruct complex multi-stage cyber breaches from raw, heterogeneous logs into defensible, chronologically accurate attacker narratives.</b>
@@ -194,14 +194,14 @@ http://localhost:8080
 Chronos includes an automated test suite verifying all parsing, UTC normalization, clock-skew, and multi-host correlation logic:
 
 ```bash
-# Run all 24 tests via pytest
+# Run all tests via pytest
 pytest
 
 # Or via Python module execution
 python -m pytest
 ```
 
-### Test Suite Coverage (24/24 Passing):
+### Test Suite Coverage:
 - `test_offset_inference.py`: Validates blind cross-host network flow correlation, 15-minute candidate offset grid search, and hardware clock-skew isolation (+47s).
 - `test_parsers_and_norm.py`: Validates all 5 log formats, time offset inference, missing year handling, and explicit confidence tags.
 - `test_correlation.py`: Confirms 4D multi-hop entity joining correctly isolates attacker groups from benign background activity.
