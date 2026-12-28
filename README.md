@@ -1,6 +1,7 @@
 <div align="center">
 
 # ⏳ CHRONOS
+
 ### Automated Multi-Source Forensic Timeline Parser & Incident Reconstruction Engine
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
@@ -23,6 +24,13 @@
 ---
 
 </div>
+
+## Isolate a forensic case
+
+Run `python scripts/run_pipeline.py --data-dir /path/to/logs --output-dir /private/case-001` from the root after installing requirements. Choose a fresh output directory outside the repository. It receives the case database, input manifest and exports. Keep this folder and console logs private. The command refuses to overwrite an existing case and returns a failure status if no events normalize or the manifest check fails.
+
+The bundled demo and continuous watch mode still refresh shared dashboard files. Keep them separate from case processing. CSV exports escape spreadsheet formula prefixes. Use JSON for the original field values.
+
 
 ## 📌 Problem Statement & Mission
 

@@ -40,6 +40,10 @@ def export_csv_events(
             techs = e.get("attack_techniques") or []
             if isinstance(techs, list):
                 row["attack_techniques"] = "|".join(techs)
+            # Escape formula prefixes only in the spreadsheet projection.
+            for key, value in row.items():
+                if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+                    row[key] = "'" + value
             writer.writerow(row)
     return output_path
 
@@ -53,7 +57,7 @@ def export_executive_summary_json(
     primary = max(groups, key=lambda g: g.get("event_count", 0)) if groups else {}
 
     summary = {
-        "title": "Chronos Forensic Summary – Aerospace Exfiltration Incident",
+        "title": "Chronos Forensic Summary",
         "generated_at": datetime.utcnow().isoformat() + "Z",
         "total_events": report.get("total_events"),
         "attacker_thread_events": primary.get("event_count"),
@@ -111,7 +115,7 @@ def export_simple_pdf_summary(
         pdf.cell(0, 10, "Chronos Forensic Summary")
         pdf.ln(10)
         pdf.set_font("Helvetica", "", 10)
-        pdf.cell(0, 6, "Aerospace Data-Exfiltration Incident")
+        pdf.cell(0, 6, "Event Correlation Report")
         pdf.ln(8)
 
         pdf.set_font("Helvetica", "B", 12)
@@ -163,7 +167,7 @@ def _export_text_summary(report: Dict[str, Any], output_path: Path) -> Path:
     primary = max(groups, key=lambda g: g.get("event_count", 0)) if groups else {}
     lines = [
         "=" * 72,
-        "CHRONOS FORENSIC SUMMARY – Aerospace Exfiltration Incident",
+        "CHRONOS FORENSIC SUMMARY",
         "=" * 72,
         "",
         "EXECUTIVE NARRATIVE",

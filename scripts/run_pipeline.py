@@ -44,16 +44,11 @@ from src.schema import ChronosEvent, SourceType
 
 
 DATA_DIR = ROOT / "data" / "synthetic"
-DB_PATH = ROOT / "data" / "chronos_events.db"
-REPORT_PATH = ROOT / "data" / "forensic_report.json"
-MANIFEST_PATH = ROOT / "data" / "ingest_manifest.json"
-EXPORT_DIR = ROOT / "data" / "exports"
 ASSET_INVENTORY_PATH = ROOT / "config" / "asset_inventory.yaml"
 
 
 def load_ground_truth(data_dir: Path = DATA_DIR):
-    """Used ONLY for the post-hoc grading printout at the end of the run —
-    never as an input to parsing, normalization, or inference above."""
+    """Read the incident year for yearless logs and optional grading metadata."""
     gt_path = data_dir / "ground_truth.json"
     if gt_path.exists():
         with open(gt_path) as f:
@@ -74,7 +69,13 @@ def load_asset_inventory():
     return prior_map, ip_map
 
 
-def run_pipeline(data_dir: Path = DATA_DIR) -> bool:
+def run_pipeline(data_dir: Path = DATA_DIR, output_dir: Path | None = None) -> bool:
+    isolated = output_dir is not None
+    case_dir = output_dir if isolated else ROOT / "data"
+    db_path = case_dir / "chronos_events.db"
+    report_path = case_dir / "forensic_report.json"
+    manifest_path = case_dir / "ingest_manifest.json"
+    export_dir = case_dir / "exports"
     t0 = time.perf_counter()
     print("=" * 70)
     print(f"  CHRONOS Forensics Engine – Pipeline Run [{data_dir.name}]")
@@ -125,14 +126,19 @@ def run_pipeline(data_dir: Path = DATA_DIR) -> bool:
         })
         print(f"  ✓ {path.name:25s}  SHA-256={entry.sha256[:16]}…  events={entry.event_count}")
 
-    write_manifest(manifest_entries, MANIFEST_PATH)
-    print(f"  Manifest written → {MANIFEST_PATH.name}")
+    if not all_events:
+        print("No supported events found", file=sys.stderr)
+        return False
+    if isolated:
+        case_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+    write_manifest(manifest_entries, manifest_path)
+    print(f"  Manifest written → {manifest_path.name}")
     print(f"  Total raw events: {len(all_events)}")
 
     # ------------------------------------------------------------------
     # 2. UTC Normalization
     # ------------------------------------------------------------------
-    print("\n[2] UTC Normalization  (blind — no ground truth used as input)")
+    print("\n[2] UTC Normalization  (year provided for yearless logs)")
     normalizer = UTCNormalizer(default_year=default_year)
     host_results = normalizer.normalize_batch(
         all_events, prior_map=prior_map, asset_ip_map=asset_ip_map
@@ -197,11 +203,11 @@ def run_pipeline(data_dir: Path = DATA_DIR) -> bool:
     # 6. Storage
     # ------------------------------------------------------------------
     print("\n[6] Storage (SQLite via StorageBackend)")
-    if DB_PATH.exists():
-        DB_PATH.unlink()
-    store = SQLiteStore(DB_PATH)
+    if not isolated and db_path.exists():
+        db_path.unlink()
+    store = SQLiteStore(db_path)
     n = store.write_events(normalized)
-    print(f"  Inserted {n} events → {DB_PATH.name}")
+    print(f"  Inserted {n} events → {db_path.name}")
 
     # ------------------------------------------------------------------
     # 7. Forensic Narrative
@@ -251,19 +257,19 @@ def run_pipeline(data_dir: Path = DATA_DIR) -> bool:
             for host, r in host_results.items()
         },
     }
-    with open(REPORT_PATH, "w") as f:
+    with open(report_path, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2, default=str)
 
     event_dicts = [e.to_dict() for e in normalized]
-    export_paths = export_all(report, event_dicts, EXPORT_DIR)
-    print(f"\n[8] Exports → {EXPORT_DIR}")
+    export_paths = export_all(report, event_dicts, export_dir)
+    print(f"\n[8] Exports → {export_dir}")
     for k, p in export_paths.items():
         print(f"    {k}: {p.name}")
 
     # Full event list for the interactive UI (separate from the summary
     # report above, which only carries correlation-group narratives).
-    events_full_path = EXPORT_DIR / "events_full.json"
-    with open(events_full_path, "w") as f:
+    events_full_path = export_dir / "events_full.json"
+    with open(events_full_path, "w", encoding="utf-8") as f:
         json.dump(
             sorted(event_dicts, key=lambda d: d["utc_timestamp"] or ""),
             f, indent=2, default=str,
@@ -271,17 +277,15 @@ def run_pipeline(data_dir: Path = DATA_DIR) -> bool:
     print(f"    ui_events: {events_full_path.name}")
 
     ui_data_dir = ROOT / "ui" / "src" / "data"
-    if ui_data_dir.exists():
+    if not isolated and ui_data_dir.exists():
         export_ui_data(report, event_dicts, ui_data_dir)
         print(f"    ui_data: synchronized → {ui_data_dir.relative_to(ROOT)}")
 
-    v = verify_manifest(MANIFEST_PATH, base_dir=data_dir)
+    v = verify_manifest(manifest_path, base_dir=data_dir)
     print(f"\n[9] Manifest verification: ok={v['ok']}  checked={v['checked']}  mismatches={len(v['mismatches'])}")
 
     # ------------------------------------------------------------------
-    # 10. GRADING — ground truth is read here ONLY, purely to report how
-    # well the blind inference above did. It was never passed to any
-    # parser, the normalizer, or the inference engine.
+    # 10. Grading uses the full metadata after correlation.
     # ------------------------------------------------------------------
     gt = load_ground_truth(data_dir)
     if gt:
@@ -305,8 +309,8 @@ def run_pipeline(data_dir: Path = DATA_DIR) -> bool:
     store.close()
     elapsed = time.perf_counter() - t0
     print(f"\nDone in {elapsed:.2f}s.")
-    print(f"Interactive UI running at: http://localhost:8080/")
-    return True
+    print(f"Case output: {case_dir}")
+    return bool(normalized) and v["ok"] and v["checked"] > 0
 
 
 def main() -> None:
@@ -329,6 +333,7 @@ def main() -> None:
         default=2.0,
         help="Polling interval in seconds for --watch mode (default: 2.0s)",
     )
+    parser.add_argument("--output-dir", type=Path, help="New private output directory for a single case")
     args = parser.parse_args()
 
     data_dir = args.data_dir.resolve()
@@ -336,8 +341,17 @@ def main() -> None:
         print(f"Error: Data directory does not exist: {data_dir}", file=sys.stderr)
         sys.exit(1)
 
+    if args.output_dir and args.watch:
+        parser.error("Use a fresh output directory for each one-shot case")
+    if data_dir != DATA_DIR.resolve() and not args.output_dir and not args.watch:
+        parser.error("Custom logs require --output-dir pointing to a new case directory")
     if not args.watch:
-        run_pipeline(data_dir)
+        try:
+            ok = run_pipeline(data_dir, args.output_dir)
+        except FileExistsError:
+            parser.error("Output directory already exists. Choose a new case directory.")
+        if not ok:
+            raise SystemExit(1)
         return
 
     # Continuous Live-Ingestion Watcher Mode
