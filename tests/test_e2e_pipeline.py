@@ -44,7 +44,7 @@ def run_pipeline_in_memory():
             if path.name == "access.log":
                 e.host = "web-portal-01"
             events.append(e)
-    norm = UTCNormalizer(default_year=2025, host_timezones=host_tz)
+    norm = UTCNormalizer(default_year=int(gt["stages"][0]["start_utc"][:4]), host_timezones=host_tz)
     for e in events:
         norm.normalize(e)
     events = [e for e in events if e.utc_timestamp]

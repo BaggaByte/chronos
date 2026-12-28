@@ -10,3 +10,6 @@ python-evtx>=0.7.4
 
 # Optional – PDF report generation
 fpdf2>=2.7.0
+
+# Windows may not have a system zoneinfo database
+tzdata; sys_platform == "win32"

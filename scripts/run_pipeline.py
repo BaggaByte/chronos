@@ -285,14 +285,14 @@ def run_pipeline(data_dir: Path = DATA_DIR) -> bool:
     # ------------------------------------------------------------------
     gt = load_ground_truth(data_dir)
     if gt:
-        print("\n[10] Grading against ground truth (NOT used as pipeline input)")
+        print("\n[10] Grading against ground truth (only the incident year is supplied to yearless logs)")
         actual_tz = gt.get("host_timezones", {})
         actual_skew = gt.get("clock_skew_seconds", {})
         for host, r in sorted(host_results.items()):
             try:
                 from zoneinfo import ZoneInfo
                 actual_offset = int(
-                    datetime(2025, 9, 12, 12, 0, 0, tzinfo=ZoneInfo(actual_tz.get(host, "UTC"))).utcoffset().total_seconds() // 60
+                    datetime.fromisoformat(gt["stages"][0]["start_utc"]).astimezone(ZoneInfo(actual_tz[host])).utcoffset().total_seconds() // 60
                 ) if host in actual_tz else None
             except Exception:
                 actual_offset = None
