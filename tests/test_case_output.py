@@ -44,3 +44,40 @@ def test_csv_is_safe_without_modifying_evidence(tmp_path):
     assert row["host"] == "'  =1+2" and row["user"] == "'@operator"
     assert row["action"] == "normal"
     assert event["host"] == "  =1+2"
+
+
+def test_custom_year_and_watch_privacy(tmp_path):
+    source = tmp_path / "private"
+    source.mkdir()
+    (source / "auth.log").write_text("Jan 12 12:34:56 workstation sshd[123]: Accepted password for demo from 192.0.2.10 port 22 ssh2\n")
+    out = tmp_path / "case"
+    assert "--year" in run_case(out, "--data-dir", str(source)).stderr
+    result = run_case(out, "--data-dir", str(source), "--year", "2023")
+    assert result.returncode == 0, result.stderr
+    assert json.loads((out / "forensic_report.json").read_bytes())["year_for_yearless_logs"] == 2023
+    assert run_case(source / "inside", "--watch", "--data-dir", str(source)).returncode != 0
+
+
+def test_watcher_creates_independent_snapshots(tmp_path):
+    import time
+    source = tmp_path / "logs"
+    source.mkdir()
+    target = tmp_path / "watch"
+    path = source / "access.log"
+    row = '192.0.2.4 - - [12/Sep/2024:08:14:22 +0000] "GET / HTTP/1.1" 200 1234 "-" "Mozilla/5.0"\n'
+    path.write_text(row)
+    with subprocess.Popen([sys.executable, str(ROOT / "scripts/run_pipeline.py"),
+                           "--watch", "--interval", "0.1", "--data-dir", str(source),
+                           "--output-dir", str(target)], stdout=subprocess.DEVNULL) as proc:
+        try:
+            for count in (1, 2):
+                deadline = time.monotonic() + 30
+                while len(list(target.glob("*/COMPLETE"))) < count:
+                    assert proc.poll() is None and time.monotonic() < deadline
+                    time.sleep(.1)
+                if count == 1:
+                    path.write_text(row * 2)
+            assert sorted(json.loads(p.read_bytes())["total_events"]
+                          for p in target.glob("*/forensic_report.json")) == [1, 2]
+        finally:
+            proc.terminate()

@@ -29,7 +29,7 @@
 
 Run `python scripts/run_pipeline.py --data-dir /path/to/logs --output-dir /private/case-001` from the root after installing requirements. Choose a fresh output directory outside the repository. It receives the case database, input manifest and exports. Keep this folder and console logs private. The command refuses to overwrite an existing case and returns a failure status if no events normalize or the manifest check fails.
 
-The bundled demo and continuous watch mode still refresh shared dashboard files. Keep them separate from case processing. CSV exports escape spreadsheet formula prefixes. Use JSON for the original field values.
+Only the bundled one-shot demo updates the shared dashboard. For continuous processing use a new directory outside the inputs, for example --watch --data-dir /private/logs --year 2026 --output-dir /private/watch-01. Each change makes a separate snapshot. Consume only snapshots with a COMPLETE marker and plan disk retention for full copies. Protect terminal output as case data. Supply --inventory for a site-specific YAML inventory and --web-host for access.log. Custom cases ignore the demo inventory and grading file. Split yearless logs at year boundaries and pass --year for each batch. CSV exports escape spreadsheet formula prefixes. Use JSON for the original field values.
 
 
 ## 📌 Problem Statement & Mission

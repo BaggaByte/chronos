@@ -10,6 +10,8 @@ forensic summary (CSV/JSON/PDF|TXT), and prints the attacker narrative.
 from __future__ import annotations
 
 import json
+import math
+import uuid
 import sys
 import time
 from datetime import datetime, timezone
@@ -56,12 +58,12 @@ def load_ground_truth(data_dir: Path = DATA_DIR):
     return {}
 
 
-def load_asset_inventory():
+def load_asset_inventory(path=ASSET_INVENTORY_PATH):
     """Legitimate analyst-supplied prior (see config/asset_inventory.yaml) —
     distinct from ground truth. Used as a correlation fallback only."""
-    if not ASSET_INVENTORY_PATH.exists():
+    if not path or not path.exists():
         return {}, {}
-    with open(ASSET_INVENTORY_PATH) as f:
+    with open(path, encoding='utf-8') as f:
         inv = yaml.safe_load(f) or {}
     hosts = inv.get("hosts", {})
     prior_map = {h: v.get("timezone") for h, v in hosts.items() if v.get("timezone")}
@@ -69,7 +71,8 @@ def load_asset_inventory():
     return prior_map, ip_map
 
 
-def run_pipeline(data_dir: Path = DATA_DIR, output_dir: Path | None = None) -> bool:
+def run_pipeline(data_dir: Path = DATA_DIR, output_dir: Path | None = None, *,
+                 year: int | None = None, inventory: Path | None = None, web_host: str | None = None) -> bool:
     isolated = output_dir is not None
     case_dir = output_dir if isolated else ROOT / "data"
     db_path = case_dir / "chronos_events.db"
@@ -81,9 +84,12 @@ def run_pipeline(data_dir: Path = DATA_DIR, output_dir: Path | None = None) -> b
     print(f"  CHRONOS Forensics Engine – Pipeline Run [{data_dir.name}]")
     print("=" * 70)
 
-    prior_map, asset_ip_map = load_asset_inventory()
+    demo = data_dir.resolve() == DATA_DIR.resolve()
+    if not demo and not isolated:
+        raise ValueError("Custom logs require a private output directory")
+    prior_map, asset_ip_map = load_asset_inventory(inventory or (ASSET_INVENTORY_PATH if demo else None))
     default_year = datetime.now(timezone.utc).year
-    gt = load_ground_truth(data_dir)
+    gt = load_ground_truth(data_dir) if demo else {}
     if gt and "stages" in gt and gt["stages"]:
         try:
             default_year = int(gt["stages"][0]["start_utc"][:4])
@@ -91,6 +97,11 @@ def run_pipeline(data_dir: Path = DATA_DIR, output_dir: Path | None = None) -> b
             pass
 
     # ------------------------------------------------------------------
+    if year is not None:
+        default_year = year
+    elif not demo and any((data_dir / name).exists() for name in ("auth.log", "cisco.log")):
+        raise ValueError("Yearless logs require --year")
+
     # 1. Ingestion & Integrity (explicit manifest module)
     # ------------------------------------------------------------------
     print("\n[1] Ingestion & Integrity")
@@ -115,7 +126,7 @@ def run_pipeline(data_dir: Path = DATA_DIR, output_dir: Path | None = None) -> b
         entry.event_count = len(events)
         if path.name == "access.log":
             for e in events:
-                e.host = "web-portal-01"
+                e.host = web_host or ("web-portal-01" if demo else "unknown-web")
         all_events.extend(events)
         manifest_entries.append(entry)
         manifest_for_report.append({
@@ -229,6 +240,7 @@ def run_pipeline(data_dir: Path = DATA_DIR, output_dir: Path | None = None) -> b
     # 8. Export + Report
     # ------------------------------------------------------------------
     report = {
+        "year_for_yearless_logs": default_year,
         "manifest": manifest_for_report,
         "total_events": len(normalized),
         "offset_inferred_count": inferred,
@@ -287,7 +299,7 @@ def run_pipeline(data_dir: Path = DATA_DIR, output_dir: Path | None = None) -> b
     # ------------------------------------------------------------------
     # 10. Grading uses the full metadata after correlation.
     # ------------------------------------------------------------------
-    gt = load_ground_truth(data_dir)
+    gt = load_ground_truth(data_dir) if demo else {}
     if gt:
         print("\n[10] Grading against ground truth (only the incident year is supplied to yearless logs)")
         actual_tz = gt.get("host_timezones", {})
@@ -333,21 +345,33 @@ def main() -> None:
         default=2.0,
         help="Polling interval in seconds for --watch mode (default: 2.0s)",
     )
-    parser.add_argument("--output-dir", type=Path, help="New private output directory for a single case")
+    parser.add_argument("--output-dir", type=Path, help="New private case or watch directory")
+    parser.add_argument("--year", type=int, help="Incident year for yearless timestamps")
+    parser.add_argument("--inventory", type=Path, help="Case-specific asset inventory YAML")
+    parser.add_argument("--web-host", help="Hostname for access.log")
     args = parser.parse_args()
+    if args.year is not None and not 1 <= args.year <= 9999:
+        parser.error("Year must be between 1 and 9999")
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("Polling interval must be positive and finite")
+    if args.inventory and not args.inventory.is_file():
+        parser.error("Inventory file not found")
+    options = dict(year=args.year, inventory=args.inventory, web_host=args.web_host)
 
     data_dir = args.data_dir.resolve()
-    if not data_dir.exists():
+    if not data_dir.is_dir():
         print(f"Error: Data directory does not exist: {data_dir}", file=sys.stderr)
         sys.exit(1)
 
-    if args.output_dir and args.watch:
-        parser.error("Use a fresh output directory for each one-shot case")
-    if data_dir != DATA_DIR.resolve() and not args.output_dir and not args.watch:
+    if args.output_dir and args.output_dir.resolve().is_relative_to(data_dir):
+        parser.error("Keep output outside the input directory")
+    if data_dir != DATA_DIR.resolve() and not args.output_dir:
         parser.error("Custom logs require --output-dir pointing to a new case directory")
     if not args.watch:
         try:
-            ok = run_pipeline(data_dir, args.output_dir)
+            ok = run_pipeline(data_dir, args.output_dir, **options)
+        except ValueError as exc:
+            parser.error(str(exc))
         except FileExistsError:
             parser.error("Output directory already exists. Choose a new case directory.")
         if not ok:
@@ -360,7 +384,22 @@ def main() -> None:
     print("=" * 70)
     print(f"[*] Target log directory : {data_dir}")
     print(f"[*] Polling interval     : {args.interval}s")
-    print(f"[*] Dashboard URL        : http://localhost:8080/")
+    if not args.output_dir:
+        parser.error("--watch requires --output-dir for private snapshots")
+    try:
+        args.output_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
+    except FileExistsError:
+        parser.error("Choose a new watch directory")
+
+    def snapshot():
+        label = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        output = args.output_dir / f"{label}-{uuid.uuid4().hex}"
+        if not run_pipeline(data_dir, output, **options):
+            print("Snapshot failed integrity or event checks", file=sys.stderr)
+        else:
+            (output / "COMPLETE").touch(exist_ok=False)
+            print(f"Saved snapshot {output}", flush=True)
+
     print(f"[*] Status               : Active. Press Ctrl+C to stop.\n")
 
     def get_dir_state(d: Path) -> dict[str, tuple[float, int]]:
@@ -375,7 +414,7 @@ def main() -> None:
         return state
 
     last_state = get_dir_state(data_dir)
-    run_pipeline(data_dir)
+    snapshot()
 
     try:
         while True:
@@ -388,7 +427,7 @@ def main() -> None:
                 ]
                 print(f"\n⚡ [LIVE INGESTION] Change detected in {', '.join(changed)} at {datetime.now().strftime('%H:%M:%S')}")
                 last_state = current_state
-                run_pipeline(data_dir)
+                snapshot()
     except KeyboardInterrupt:
         print("\n[*] Chronos live ingestion watcher stopped.")
 
